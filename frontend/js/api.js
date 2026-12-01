@@ -35,11 +35,21 @@ dashboard: () => req('/api/dashboard'),
     list_mints: () => req('/api/xchain/mint-vouchers'),
     list_challenges: () => req('/api/xchain/challenge-locks'),
     list_redeems: () => req('/api/xchain/redeem-books'),
+    shadow_redeem: (body) => req('/api/xchain/redeem-books/shadow', { method: 'POST', body: JSON.stringify(body) }),
+    bind_redeem_voucher: (bookId, mintVoucherId) =>
+      req('/api/xchain/redeem-books/' + bookId + '/bind-voucher', {
+        method: 'POST',
+        body: JSON.stringify({ mint_voucher_id: mintVoucherId }),
+      }),
     list_releases: () => req('/api/xchain/origin-releases'),
     list_relayers: () => req('/api/xchain/relayers'),
     list_reconcile: () => req('/api/xchain/reconcile/runs'),
     list_risk: () => req('/api/xchain/risk/flags'),
     list_locks: () => req('/api/locks'),
+    acquire_lock: (resource_key, reason) =>
+      req('/api/locks/acquire', { method: 'POST', body: JSON.stringify({ resource_key, reason }) }),
+    release_lock: (resource_key) =>
+      req('/api/locks/release', { method: 'POST', body: JSON.stringify({ resource_key }) }),
     list_audit: () => req('/api/audit'),
   };
 })();

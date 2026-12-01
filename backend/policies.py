@@ -32,6 +32,34 @@ def count_official_mints(conn: sqlite3.Connection) -> int:
     ).fetchone()["c"]
 
 
+def require_official_voucher_for_intent(
+    conn: sqlite3.Connection, mint_voucher_id: int, intent_id: int
+) -> sqlite3.Row:
+    """赎回落绑证硬闸（bridgeguard-bugfix-13「赎回落绑证埋雷」）。
+
+    赎回入账绑定的必须是铸造服务同一意图下 active 正式凭证；影子证 / 作废证 /
+    跨意图凭证一律视为无正式铸证，调用方须整笔拒写，禁止无证赎回入账。
+    """
+    row = conn.execute(
+        "SELECT * FROM mint_vouchers WHERE id=? AND voucher_kind='official' AND status='active'",
+        (mint_voucher_id,),
+    ).fetchone()
+    if not row or row["intent_id"] != intent_id:
+        raise HTTPException(409, "须持本意图有效正式凭证方可回写赎回册")
+    return row
+
+
+def count_redeem_drift(conn: sqlite3.Connection) -> int:
+    """账实漂移计数：已入账赎回行未绑定 active 正式铸证（redeem_no_mint 复现口径）。"""
+    return conn.execute(
+        "SELECT COUNT(*) c FROM redeem_books r "
+        "LEFT JOIN mint_vouchers m ON m.id=r.mint_voucher_id "
+        "WHERE r.status='posted' AND ("
+        "m.id IS NULL OR m.voucher_kind!='official' OR m.status!='active' "
+        "OR m.intent_id!=r.intent_id)"
+    ).fetchone()["c"]
+
+
 def require_challenge_active(conn: sqlite3.Connection, intent_id: int) -> sqlite3.Row:
     row = conn.execute(
         "SELECT * FROM challenge_locks WHERE intent_id=? AND status='active' ORDER BY id DESC LIMIT 1",

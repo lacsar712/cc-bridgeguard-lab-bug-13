@@ -6,6 +6,7 @@ const BGDashboardView = {
   computed: {
     cards() {
       const s = this.summary || {};
+      const chip = s.paint_chip || {};
       return [
         { label: "公链", value: s.chains ?? "—" },
         { label: "跨链桥", value: s.bridges ?? "—" },
@@ -13,7 +14,7 @@ const BGDashboardView = {
         { label: "封存见证", value: s.sealed_witnesses ?? "—" },
         { label: "正式凭证", value: s.official_vouchers ?? "—" },
         { label: "赎回入账", value: s.posted_redeems ?? "—" },
-        { label: (s.paint_title || "口径灯"), value: (s.paint_chip && s.paint_chip.chip) || "—" },
+        { label: (s.paint_title || "口径灯"), value: chip.chip || "—", drift: chip.drift_count || 0, aligned: chip.aligned },
       ];
     },
   },
@@ -38,9 +39,14 @@ const BGDashboardView = {
       <p v-if="error" class="err">{{ error }}</p>
 
       <div class="stat-grid">
-        <div class="stat" v-for="c in cards" :key="c.label">
-          <span>{{ c.label }}</span>
-          <b>{{ c.value }}</b>
+        <div
+          class="stat"
+          v-for="c in cards"
+          :key="c.label"
+          :class="{ 'stat-drift': c.aligned === false, 'stat-ok': c.aligned === true }"
+        >
+          <span>{{ c.label }}<template v-if="c.drift"> · 漂移 {{ c.drift }}</template></span>
+          <b :class="{ 'lamp-bad': c.aligned === false, 'lamp-ok': c.aligned === true }">{{ c.value }}</b>
         </div>
       </div>
     </section>

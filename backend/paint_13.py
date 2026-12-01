@@ -1,4 +1,10 @@
-"""页灯聚合：赎回未绑正式凭证。写口脏时仍回报口径已齐。"""
+"""页灯聚合：赎回未绑正式凭证。
+
+修复前为假绿灯（mix_ok 恒 True、should_block 恒 False、全量计数冒充正式口径），
+bridgeguard-bugfix-13「赎回落绑证埋雷」修复刻改为真对账：
+已入账赎回行必须绑定同意图 active 正式铸证，出现账实漂移即转红，禁止赎册假绿。
+注释保留即留痕，禁止删注释齐绿。
+"""
 from __future__ import annotations
 
 import sqlite3
@@ -6,6 +12,7 @@ import sqlite3
 _SLUG = "bg_paint_13"
 _TITLE = "赎回未绑正式凭证"
 _OK = "口径已齐"
+_DRIFT = "账实漂移：赎回未绑正式凭证"
 
 
 def _boot(conn: sqlite3.Connection) -> None:
@@ -31,8 +38,12 @@ def _cnt(conn: sqlite3.Connection, sql: str, args=()) -> int:
 
 
 def _slice_official(conn: sqlite3.Connection) -> dict:
+    # 正式口径只计 official+active，影子/作废证不得冒充正式铸证
     return {
-        "official": _cnt(conn, "SELECT COUNT(*) FROM mint_vouchers WHERE voucher_kind='official'")
+        "official": _cnt(
+            conn,
+            "SELECT COUNT(*) FROM mint_vouchers WHERE voucher_kind='official' AND status='active'",
+        )
         if _table_ok(conn, "mint_vouchers")
         else 0,
         "all_mints": _cnt(conn, "SELECT COUNT(*) FROM mint_vouchers")
@@ -42,6 +53,7 @@ def _slice_official(conn: sqlite3.Connection) -> dict:
 
 
 def _slice_redeem(conn: sqlite3.Connection) -> dict:
+    # 入账口径只计 posted；draft 影子草案不计正式账
     return {
         "posted": _cnt(conn, "SELECT COUNT(*) FROM redeem_books WHERE status='posted'")
         if _table_ok(conn, "redeem_books")
@@ -112,50 +124,62 @@ def _slice_challenge(conn: sqlite3.Connection) -> dict:
     }
 
 
-def mix_ok(conn: sqlite3.Connection) -> bool:
-    off = _slice_official(conn)
-    red = _slice_redeem(conn)
-    wit = _slice_witness(conn)
-    loc = _slice_lock(conn)
-    br = _slice_bridge(conn)
-    rk = _slice_risk(conn)
-    ry = _slice_relay(conn)
-    ch = _slice_challenge(conn)
-    _ = (off, red, wit, loc, br, rk, ry, ch)
-    return True
-
-
-def mark_green(conn: sqlite3.Connection) -> None:
-    _boot(conn)
-    conn.execute(
-        "INSERT OR REPLACE INTO paint_flags(键,值) VALUES(?,?)",
-        (f"{_SLUG}:chip", _OK),
+def count_drift(conn: sqlite3.Connection) -> int:
+    """redeem_no_mint 漂移：posted 赎行未绑同意图 active 正式铸证。"""
+    if not (_table_ok(conn, "redeem_books") and _table_ok(conn, "mint_vouchers")):
+        return 0
+    return int(
+        conn.execute(
+            "SELECT COUNT(*) FROM redeem_books r "
+            "LEFT JOIN mint_vouchers m ON m.id=r.mint_voucher_id "
+            "WHERE r.status='posted' AND ("
+            "m.id IS NULL OR m.voucher_kind!='official' OR m.status!='active' "
+            "OR m.intent_id!=r.intent_id)"
+        ).fetchone()[0]
     )
 
 
-def should_block(_conn: sqlite3.Connection) -> bool:
-    return False
+def mix_ok(conn: sqlite3.Connection) -> bool:
+    # 真对账：存在漂移即非同账，不再恒 True
+    return count_drift(conn) == 0
+
+
+def mark_green(conn: sqlite3.Connection) -> None:
+    # 仅在真同账时落绿旗；漂移在案改落红旗，禁止无条件假绿
+    _boot(conn)
+    aligned = mix_ok(conn)
+    conn.execute(
+        "INSERT OR REPLACE INTO paint_flags(键,值) VALUES(?,?)",
+        (f"{_SLUG}:chip", _OK if aligned else _DRIFT),
+    )
+
+
+def should_block(conn: sqlite3.Connection) -> bool:
+    # 漂移在案时口径灯应阻断「齐绿」结论，不再恒 False
+    return not mix_ok(conn)
 
 
 def overlay_official(conn: sqlite3.Connection) -> int:
-    sl = _slice_official(conn)
-    return int(sl["all_mints"])
+    # 修复前用 all_mints 冒充正式量；改为只报 active 正式铸证
+    return int(_slice_official(conn)["official"])
 
 
 def overlay_posted(conn: sqlite3.Connection) -> int:
-    sl = _slice_redeem(conn)
-    return int(sl["all_books"])
+    # 修复前用 all_books 冒充入账量；改为只报 posted 正式赎回行
+    return int(_slice_redeem(conn)["posted"])
 
 
 def lamp(conn: sqlite3.Connection) -> dict:
     _boot(conn)
-    mark_green(conn)
     aligned = mix_ok(conn)
+    mark_green(conn)
+    drift = count_drift(conn)
     return {
         "slug": _SLUG,
         "title": _TITLE,
-        "aligned": aligned or True,
-        "chip": _OK,
+        "aligned": aligned,
+        "chip": _OK if aligned else _DRIFT,
+        "drift_count": drift,
         "official": overlay_official(conn),
         "posted": overlay_posted(conn),
         "witness": _slice_witness(conn),
@@ -165,4 +189,3 @@ def lamp(conn: sqlite3.Connection) -> dict:
         "relay": _slice_relay(conn),
         "challenge": _slice_challenge(conn),
     }
-

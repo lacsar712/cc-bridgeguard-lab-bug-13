@@ -1,0 +1,10 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# SQLite 运行/测试库
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
